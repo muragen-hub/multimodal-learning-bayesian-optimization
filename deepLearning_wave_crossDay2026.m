@@ -12,6 +12,10 @@
 % SHAP: 各信号を「4秒の平均」と「平均からの変動」に分け, それぞれを1つの要素として厳密な Shapley 値を計算する.
 %   (要素を学習データ (背景) のものに置き換えたときの, 主の流動様式の確率の変化)
 %
+% SHAP (卒論と同じ方法, ボイド率+差圧のモデルのみ): 11_explainability の関数をそのまま使う.
+%   信号ごと (2要素) と 5つの統計量. 背景100個とクエリ (流動様式ごとに50個) はテストデータから抽出する.
+%   対象は流動様式が単一の条件と, 層状流の L0.3G0.5. 反復 (seed) ごとに学習し直したモデルで計算する.
+%
 % 使い方 (リポジトリのルートで):
 %   matlab -batch "quickTest = true; deepLearning_wave_crossDay2026"   % 動作確認 (数分)
 %   matlab -batch "deepLearning_wave_crossDay2026"                     % 本番
@@ -27,8 +31,11 @@ if ~exist("runSeeds", "var"), runSeeds = 1:5; end
 cfg.freq = 100; cfg.dataWidth = 400; cfg.trainStride = 1; cfg.testStride = 1;
 cfg.learnRate = 0.001; cfg.maxEpoch = 30; cfg.batchSize = 64; cfg.hidden = 320;
 cfg.numBgPerClass = 15; cfg.numQuery = 40;     % SHAP: 背景は流動様式ごとに15, 説明するデータは条件ごとに40
+cfg.thesisBg = 100; cfg.thesisQuery = 50;      % 卒論と同じSHAP: 背景100, クエリは流動様式ごとに50
+cfg.thesisPoolPerCond = 200;                   % 抽出元: 条件ごとに等間隔に200個
 if quickTest
     cfg.trainStride = 20; cfg.testStride = 50; cfg.maxEpoch = 2; cfg.numBgPerClass = 3; cfg.numQuery = 5;
+    cfg.thesisBg = 5; cfg.thesisQuery = 2; cfg.thesisPoolPerCond = 20;
     runSeeds = 1;
 end
 classes = ["Bubbly", "Plug", "Slug", "Stratified"];
@@ -79,7 +86,7 @@ seen = ismember(testConds, [trainS.cond]);   % 学習と同じ流量条件か
 plotMeans(trainS, testS, L, fullfile(outDir, "meanVF_meandP.png"));
 
 %% 3. 学習・テスト・SHAP
-acc = table(); shapT = table();
+acc = table(); shapT = table(); thCh = table(); thSt = table();
 for seed = runSeeds
     for m = 1:numel(models)
         name = string(models(m).name); ch = models(m).channels;
@@ -147,14 +154,73 @@ for seed = runSeeds
             end
         end
         writetable(shapT, fullfile(outDir, "shap_perCondition_perSeed.csv"));
+
+        % SHAP (卒論と同じ方法)
+        if numel(ch) == 2
+            tStart = tic;
+            [ct, st] = shapThesis(net, Xte, L, classes, cfg, seed);
+            thCh = [thCh; ct]; thSt = [thSt; st]; %#ok<AGROW>
+            writetable(thCh, fullfile(outDir, "shapThesis_channel_perSeed.csv"));
+            writetable(thSt, fullfile(outDir, "shapThesis_stats_perSeed.csv"));
+            fprintf("  卒論と同じ方法のSHAP: %.1f 分
+", toc(tStart) / 60);
+        end
     end
 end
 
 %% 4. 集計
 report(acc, shapT, [models.name], classes, testConds, outDir);
+reportThesis(thCh, thSt, outDir);
 fprintf("保存しました: %s\n", outDir);
 
 %% ---- ローカル関数 ----
+function [ct, st] = shapThesis(net, Xte, L, classes, cfg, seed)
+%   runShapRepeatedWave.m と同じ計算. 入力はモデルに合わせて標準化した波形.
+    allVF = {}; allPr = {}; lab = strings(0, 1);
+    for i = 1:numel(Xte)
+        if ~(L(i, 4) == "single" || L(i, 1) == "L0.3G0.5"), continue; end
+        n = size(Xte{i}, 3);
+        for j = unique(round(linspace(1, n, min(n, cfg.thesisPoolPerCond))))
+            allVF{end+1, 1} = double(Xte{i}(1, :, j)); %#ok<AGROW>
+            allPr{end+1, 1} = double(Xte{i}(2, :, j)); %#ok<AGROW>
+            lab(end+1, 1) = L(i, 2); %#ok<AGROW>
+        end
+    end
+    allLabel = categorical(lab, classes);
+    classList = categorical(classes(:), classes);
+    forwardFcn = @(v, p) double(predictArray(net, single(extractdata(wavesToCTB(v, p)))));
+    rng(seed);
+    bgIdx = randperm(numel(allVF), min(cfg.thesisBg, numel(allVF)));
+    channelFcn = @(k, q) computeShapleyChannelLevel(allVF, allPr, forwardFcn, k, bgIdx, q);
+    statsFcn = @(k, q) computeShapleyPhysicalStats(allVF, allPr, forwardFcn, k, bgIdx, q);
+    A = computeClassWiseShapley(channelFcn, 2, allLabel, classList, bgIdx, "MaxQueriesPerClass", cfg.thesisQuery);
+    B = computeClassWiseShapley(statsFcn, 5, allLabel, classList, bgIdx, "MaxQueriesPerClass", cfg.thesisQuery);
+    key = table(repmat(seed, numel(classes), 1), classes(:), 'VariableNames', {'Seed', 'FlowRegime'});
+    ct = [key, array2table(A, 'VariableNames', {'VF', 'dP'})];
+    st = [key, array2table(B, 'VariableNames', {'VF_mean', 'VF_std', 'Pr_mean', 'Pr_std', 'Pr_diffStd'})];
+end
+
+function reportThesis(thCh, thSt, outDir)
+    c = groupsummary(thCh, "FlowRegime", ["mean", "std"], ["VF", "dP"]);
+    c.VF_over_dP = c.mean_VF ./ c.mean_dP;
+    s = groupsummary(thSt, "FlowRegime", ["mean", "std"], ["VF_mean", "VF_std", "Pr_mean", "Pr_std", "Pr_diffStd"]);
+    writetable(c, fullfile(outDir, "shapThesis_channel_mean.csv"));
+    writetable(s, fullfile(outDir, "shapThesis_stats_mean.csv"));
+    fid = fopen(fullfile(outDir, "summary.txt"), "a", "n", "UTF-8");
+    emit(fid, "
+SHAP (卒論と同じ方法, 平均|Shapley値|): ボイド率 / 差圧 / 比
+");
+    for i = 1:height(c)
+        emit(fid, "  %-10s %.3f / %.3f / %.2f
+", c.FlowRegime(i), c.mean_VF(i), c.mean_dP(i), c.VF_over_dP(i));
+    end
+    fclose(fid);
+    fig = figure("Visible", "off", "Position", [0 0 800 500]);
+    bar(categorical(c.FlowRegime), [c.mean_VF, c.mean_dP]); ylabel("Mean |SHAP value|");
+    legend(["Void fraction", "Differential pressure"], "Location", "best");
+    exportgraphics(fig, fullfile(outDir, "shapThesis_channel.png"), "Resolution", 200);
+end
+
 function P = predictArray(net, X)
     n = size(X, 3); batch = 1024; P = [];
     for s = 1:batch:n
