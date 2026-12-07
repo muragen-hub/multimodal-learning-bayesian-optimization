@@ -162,8 +162,7 @@ for seed = runSeeds
             thCh = [thCh; ct]; thSt = [thSt; st]; %#ok<AGROW>
             writetable(thCh, fullfile(outDir, "shapThesis_channel_perSeed.csv"));
             writetable(thSt, fullfile(outDir, "shapThesis_stats_perSeed.csv"));
-            fprintf("  卒論と同じ方法のSHAP: %.1f 分
-", toc(tStart) / 60);
+            fprintf("  卒論と同じ方法のSHAP: %.1f 分\n", toc(tStart) / 60);
         end
     end
 end
@@ -208,12 +207,9 @@ function reportThesis(thCh, thSt, outDir)
     writetable(c, fullfile(outDir, "shapThesis_channel_mean.csv"));
     writetable(s, fullfile(outDir, "shapThesis_stats_mean.csv"));
     fid = fopen(fullfile(outDir, "summary.txt"), "a", "n", "UTF-8");
-    emit(fid, "
-SHAP (卒論と同じ方法, 平均|Shapley値|): ボイド率 / 差圧 / 比
-");
+    emit(fid, "\nSHAP (卒論と同じ方法, 平均|Shapley値|): ボイド率 / 差圧 / 比\n");
     for i = 1:height(c)
-        emit(fid, "  %-10s %.3f / %.3f / %.2f
-", c.FlowRegime(i), c.mean_VF(i), c.mean_dP(i), c.VF_over_dP(i));
+        emit(fid, "  %-10s %.3f / %.3f / %.2f\n", c.FlowRegime(i), c.mean_VF(i), c.mean_dP(i), c.VF_over_dP(i));
     end
     fclose(fid);
     fig = figure("Visible", "off", "Position", [0 0 800 500]);
