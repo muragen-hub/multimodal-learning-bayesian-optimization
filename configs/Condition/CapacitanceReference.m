@@ -3,11 +3,9 @@ classdef CapacitanceReference
     %   通常は resolveCapacitanceCalibration.m が G30_before_<液相条件> や <液相条件>G0 の記録を探すが,
     %   その名前の記録が無い日はここで指定する. 指定が無い日は従来どおり記録を探す.
     %
-    %   2026/11/20:
-    %     液相100%: test002 (液相のみ, 約 L2.6G0, 約329 fF) の記録を使う
-    %     気相100%: 気相のみの記録が無い. 全記録の最小値付近 (約148 fF) を暫定値とする.
-    %               本当の値はこれ以下なので, ボイド率はやや大きめに出る.
-    %               次回の実験で L0G30 を記録したら, gasRecord に置き換えること.
+    %   2026/11/20 と 2026/11/26 (装置の構成は同じ):
+    %     11/26 に記録した気相のみ (L0G30) の 144.5 fF と, 液相のみ (L5G0_ver2) の 330.4 fF を両日に使う.
+    %     以前の11/20の解析は暫定値 (気相148 fF, 液相は test002 の約329.4 fF) を使っていた.
 
     methods (Static)
         function ref = forDate(date)
@@ -19,11 +17,11 @@ classdef CapacitanceReference
             end
             ref = [];
             switch CapacitanceReference.normalizeDate(date)
-                case "20261120"
+                case {"20261120", "20261126"}
                     ref.gasRecord = "";
-                    ref.gasValue = 148e-15;      % 暫定 (気相のみの記録が無いため)
-                    ref.liquidRecord = "test002";
-                    ref.liquidValue = NaN;
+                    ref.gasValue = 144.5e-15;     % 11/26 L0G30
+                    ref.liquidRecord = "";
+                    ref.liquidValue = 330.4e-15;  % 11/26 L5G0_ver2
             end
         end
 
