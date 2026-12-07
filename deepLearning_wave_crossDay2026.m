@@ -188,7 +188,8 @@ function [ct, st] = shapThesis(net, Xte, L, classes, cfg, seed)
     end
     allLabel = categorical(lab, classes);
     classList = categorical(classes(:), classes);
-    forwardFcn = @(v, p) double(predictArray(net, single(extractdata(wavesToCTB(v, p)))));
+    % [2 x 400 x N] を直接作る (書式つき dlarray は次元が並べ替わるので, extractdata は使わない)
+    forwardFcn = @(v, p) double(predictArray(net, toArray(cellfun(@(a, b) [a(:)'; b(:)'], v, p, "UniformOutput", false))));
     rng(seed);
     bgIdx = randperm(numel(allVF), min(cfg.thesisBg, numel(allVF)));
     channelFcn = @(k, q) computeShapleyChannelLevel(allVF, allPr, forwardFcn, k, bgIdx, q);
